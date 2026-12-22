@@ -1,0 +1,1944 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><base href="https://1873227685-atari-embeds.googleusercontent.com/embeds/e9f004d2045d8d685e0d30ff495060e5/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.zh_CN.S7pk3iFpq_A.O%2Fd%3D1%2Frs%3DAHpOoo-bso5fS8q2mePGwWes5JUaFMhiyQ%2Fm%3D__features__" target="_blank">
+      <script>
+        (function() {
+          if (window.__atariInitRender) {
+            window.__atariInitRender(false);
+            return;
+          }
+          var isLiquid = false;
+          var guardsInstalled = false;
+          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
+          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
+          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
+          var XLINK_NS = 'http://www.w3.org/1999/xlink';
+          var origPreventDefault = Event.prototype.preventDefault;
+          var origStopPropagation = Event.prototype.stopPropagation;
+          var origStopImmediatePropagation =
+              Event.prototype.stopImmediatePropagation;
+          var origAddEventListener = EventTarget.prototype.addEventListener;
+          var origRemoveEventListener =
+              EventTarget.prototype.removeEventListener;
+          var origWindowStop = window.stop ? window.stop.bind(window) : null;
+          var origElementRemove = Element.prototype.remove;
+          var origGetAttribute = Element.prototype.getAttribute;
+          var origGetAttributeNS = Element.prototype.getAttributeNS;
+          var origHasAttribute = Element.prototype.hasAttribute;
+          var origHasAttributeNS = Element.prototype.hasAttributeNS;
+          var origSetAttribute = Element.prototype.setAttribute;
+          var origSetAttributeNS = Element.prototype.setAttributeNS;
+          var origSetAttributeNode = Element.prototype.setAttributeNode;
+          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
+          var origRemoveAttribute = Element.prototype.removeAttribute;
+          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
+          var origComposedPath = Event.prototype.composedPath;
+          var origCreateElement = Document.prototype.createElement;
+          var origCreateElementNS = Document.prototype.createElementNS;
+          var validatingEvents =
+              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+          var activeDeferredListeners = null;
+          var inProgrammaticClick = 0;
+
+          function isLinkElement(el) {
+            var tag = el && el.tagName && el.tagName.toLowerCase();
+            return tag === 'a' || tag === 'area';
+          }
+
+          function hasLinkHref(link) {
+            return origHasAttribute.call(link, 'href') ||
+                origHasAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns the href of an HTML or SVG link, which may only have the
+          // legacy xlink:href attribute.
+          function getLinkHref(link) {
+            return origGetAttribute.call(link, 'href') ||
+                origGetAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          function removeLinkHref(link) {
+            origRemoveAttribute.call(link, 'href');
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns whether the link downloads a file that the app created,
+          // which doesn't send data to other sites.
+          function isLocalDownloadLink(link, href) {
+            return origHasAttribute.call(link, 'download') &&
+                LOCAL_DOWNLOAD_URL_RE.test(href);
+          }
+
+          function isRefreshValue(val) {
+            return String(val || '').trim().toLowerCase() === 'refresh';
+          }
+
+          function purgeMetaRefresh(root) {
+            if (!root || !root.querySelectorAll) return;
+            var metas = root.querySelectorAll('meta[http-equiv]');
+            for (var i = 0; i < metas.length; i++) {
+              if (isRefreshValue(
+                  origGetAttribute.call(metas[i], 'http-equiv'))) {
+                origElementRemove.call(metas[i]);
+              }
+            }
+            var frames = root.querySelectorAll('iframe, frame, object, embed');
+            for (var j = 0; j < frames.length; j++) {
+              origElementRemove.call(frames[j]);
+            }
+          }
+
+          function getParentOrHost(node) {
+            if (!node) return null;
+            if (node.parentElement) return node.parentElement;
+            var parent = node.parentNode;
+            return parent && parent.host ? parent.host : null;
+          }
+
+          function findLinkFromNode(startNode, requireHref) {
+            var el = startNode;
+            while (el && el !== document) {
+              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
+                return el;
+              }
+              el = getParentOrHost(el);
+            }
+            return null;
+          }
+
+          function findLinkFromEvent(e) {
+            if (origComposedPath) {
+              try {
+                var path = origComposedPath.call(e);
+                for (var i = 0; i < path.length; i++) {
+                  var node = path[i];
+                  if (isLinkElement(node) && hasLinkHref(node)) {
+                    return node;
+                  }
+                }
+              } catch (err) {}
+            }
+            return findLinkFromNode(e.target, true);
+          }
+
+          // Keeps the app from opening popups, navigating its frame, and
+          // adding meta refresh tags. document.open() keeps the window, its
+          // prototypes, and the document, so these are installed once per
+          // frame rather than on every render.
+          function installNavigationGuards() {
+            try {
+              Object.defineProperty(window, 'open', {
+                value: function() {
+                  return null;
+                },
+                writable: false,
+                configurable: false
+              });
+            } catch (err) {
+              window.open = function() {
+                return null;
+              };
+            }
+            if (window.navigation && window.navigation.addEventListener) {
+              origAddEventListener.call(
+                  window.navigation, 'navigate', function(e) {
+                    if (!e.cancelable || e.destination.sameDocument) return;
+                    if (e.downloadRequest !== null &&
+                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
+                      return;
+                    }
+                    origPreventDefault.call(e);
+                  }, true);
+            }
+            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentWindow');
+            if (iframeWinDesc && iframeWinDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentWindow', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentDocument');
+            if (iframeDocDesc && iframeDocDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentDocument', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            Document.prototype.createElement = function(tagName, options) {
+              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
+                return origCreateElement.call(this, 'div', options);
+              }
+              return origCreateElement.apply(this, arguments);
+            };
+            if (origCreateElementNS) {
+              Document.prototype.createElementNS = function(ns, qName, opts) {
+                var local = String(qName || '').split(':').pop();
+                if (FORBIDDEN_TAG_RE.test(local)) {
+                  return origCreateElement.call(this, 'div');
+                }
+                return origCreateElementNS.apply(this, arguments);
+              };
+            }
+            var origClick = HTMLElement.prototype.click;
+            HTMLElement.prototype.click = function() {
+              var link = findLinkFromNode(this, true);
+              if (link) {
+                var clickHref = (getLinkHref(link) || '').trim();
+                if (!clickHref.startsWith('#') &&
+                    !isLocalDownloadLink(link, clickHref)) {
+                  return;
+                }
+              }
+              inProgrammaticClick++;
+              try {
+                return origClick.apply(this, arguments);
+              } finally {
+                inProgrammaticClick--;
+              }
+            };
+            function isMetaRefreshAttr(el, name, value) {
+              return el && el.tagName &&
+                  el.tagName.toLowerCase() === 'meta' &&
+                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
+                  isRefreshValue(value);
+            }
+            function validateIfActiveLink(el) {
+              if (!activeDeferredListeners || !isLinkElement(el) ||
+                  !hasLinkHref(el)) {
+                return;
+              }
+              var curHref = (getLinkHref(el) || '').trim();
+              if (!curHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    activeDeferredListeners.event, el, curHref,
+                    activeDeferredListeners.programmatic);
+              }
+            }
+            Element.prototype.setAttribute = function(name, value) {
+              if (isMetaRefreshAttr(this, name, value)) {
+                origElementRemove.call(this);
+                return;
+              }
+              var res = origSetAttribute.apply(this, arguments);
+              if (String(name || '').toLowerCase() === 'href') {
+                validateIfActiveLink(this);
+              }
+              return res;
+            };
+            if (origSetAttributeNS) {
+              Element.prototype.setAttributeNS = function(ns, name, value) {
+                var local = String(name || '');
+                if (local.includes(':')) local = local.split(':').pop();
+                if (isMetaRefreshAttr(this, local, value)) {
+                  origElementRemove.call(this);
+                  return;
+                }
+                var res = origSetAttributeNS.apply(this, arguments);
+                if (local.toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNode) {
+              Element.prototype.setAttributeNode = function(attr) {
+                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNode.apply(this, arguments);
+                if (attr && String(attr.name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNodeNS) {
+              Element.prototype.setAttributeNodeNS = function(attr) {
+                var name = attr && (attr.localName || attr.name);
+                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNodeNS.apply(this, arguments);
+                if (String(name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            function wrapHrefSetter(ctor) {
+              if (!ctor || !ctor.prototype) return;
+              var hrefDesc = Object.getOwnPropertyDescriptor(
+                  ctor.prototype, 'href');
+              if (hrefDesc && hrefDesc.set) {
+                Object.defineProperty(ctor.prototype, 'href', {
+                  get: hrefDesc.get,
+                  set: function(value) {
+                    hrefDesc.set.call(this, value);
+                    validateIfActiveLink(this);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            if (typeof HTMLAnchorElement !== 'undefined') {
+              wrapHrefSetter(HTMLAnchorElement);
+            }
+            if (typeof HTMLAreaElement !== 'undefined') {
+              wrapHrefSetter(HTMLAreaElement);
+            }
+            if (typeof HTMLMetaElement !== 'undefined') {
+              var desc = Object.getOwnPropertyDescriptor(
+                  HTMLMetaElement.prototype, 'httpEquiv');
+              if (desc && desc.set) {
+                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
+                  get: desc.get,
+                  set: function(value) {
+                    if (isRefreshValue(value)) {
+                      origElementRemove.call(this);
+                      return;
+                    }
+                    desc.set.call(this, value);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            Event.prototype.stopPropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopPropagation.apply(this, arguments);
+            };
+            Event.prototype.stopImmediatePropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopImmediatePropagation.apply(this, arguments);
+            };
+            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
+                Event.prototype, 'cancelBubble');
+            if (cancelBubbleDesc && cancelBubbleDesc.set) {
+              Object.defineProperty(Event.prototype, 'cancelBubble', {
+                get: cancelBubbleDesc.get,
+                set: function(val) {
+                  if (val && validatingEvents && validatingEvents.has(this)) {
+                    return;
+                  }
+                  cancelBubbleDesc.set.call(this, val);
+                },
+                configurable: true,
+                enumerable: true
+              });
+            }
+            function wrapAddEventListener(origFn) {
+              return function(type, listener, options) {
+                var res = origFn.apply(this, arguments);
+                if (activeDeferredListeners &&
+                    type === activeDeferredListeners.type) {
+                  origRemoveEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                  origAddEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                }
+                return res;
+              };
+            }
+            var origWinAdd = window.addEventListener || origAddEventListener;
+            EventTarget.prototype.addEventListener =
+                wrapAddEventListener(origAddEventListener);
+            if (typeof Window !== 'undefined' && Window.prototype) {
+              try {
+                Window.prototype.addEventListener =
+                    wrapAddEventListener(origWinAdd);
+              } catch (err) {}
+            }
+            try {
+              window.addEventListener = wrapAddEventListener(origWinAdd);
+            } catch (err) {}
+            function observeMutations(target) {
+              if (!target || typeof MutationObserver === 'undefined') return;
+              new MutationObserver(function(mutations) {
+                if (activeDeferredListeners) {
+                  for (var i = 0; i < mutations.length; i++) {
+                    var m = mutations[i];
+                    if (m.type === 'attributes' &&
+                        isLinkElement(m.target) &&
+                        hasLinkHref(m.target)) {
+                      var mHref = (getLinkHref(m.target) || '').trim();
+                      if (!mHref.startsWith('#')) {
+                        handleLiquidExternalLink(
+                            activeDeferredListeners.event, m.target, mHref,
+                            activeDeferredListeners.programmatic);
+                      }
+                    }
+                  }
+                }
+                purgeMetaRefresh(target);
+              }).observe(target, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['http-equiv', 'href']
+              });
+            }
+            observeMutations(document);
+            if (Element.prototype.attachShadow) {
+              var origAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function() {
+                var sr = origAttachShadow.apply(this, arguments);
+                observeMutations(sr);
+                return sr;
+              };
+            }
+          }
+
+          // Returns the URL of an absolute or protocol-relative href, or null.
+          function parseAbsoluteUrl(href) {
+            var candidate =
+                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
+            try {
+              return new URL(candidate);
+            } catch (err) {
+              return null;
+            }
+          }
+
+          // Opens the link in a new tab through the Google redirector, which
+          // warns users before they leave for another site.
+          function routeThroughRedirector(link, url) {
+            var redirectUrl = url.href;
+            if (url.origin !== 'https://www.google.com' ||
+                url.pathname !== '/url' ||
+                !url.searchParams.has('q')) {
+              redirectUrl = 'https://www.google.com/url?q=' +
+                  encodeURIComponent(url.href);
+            }
+            origSetAttribute.call(link, 'href', redirectUrl);
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+            origSetAttribute.call(link, 'target', '_blank');
+            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
+          }
+
+          // Lets Liquid App links open web pages only through the redirector,
+          // and blocks links with other protocols, such as javascript:.
+          // Context menu events rewrite or remove the link attribute so that
+          // "Open link in new tab" also goes through the redirector or is
+          // disabled.
+          function handleLiquidExternalLink(e, link, href, programmatic) {
+            if (isLocalDownloadLink(link, href)) return;
+            if (programmatic || inProgrammaticClick > 0) {
+              removeLinkHref(link);
+              origPreventDefault.call(e);
+              origStopPropagation.call(e);
+              return;
+            }
+            var url = parseAbsoluteUrl(href);
+            var protocol = url ? url.protocol : '';
+            if (protocol === 'http:' || protocol === 'https:') {
+              routeThroughRedirector(link, url);
+            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
+              if (e.type === 'contextmenu') {
+                removeLinkHref(link);
+              } else {
+                origPreventDefault.call(e);
+                origStopPropagation.call(e);
+              }
+            }
+          }
+
+          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
+            if (validatingEvents) {
+              validatingEvents.add(e);
+            }
+            var state = {
+              type: e.type,
+              fn: onBubble,
+              event: e,
+              programmatic: programmatic
+            };
+            activeDeferredListeners = state;
+            function checkTarget(ev) {
+              var targetLink = anchor || findLinkFromEvent(ev);
+              if (!targetLink || !hasLinkHref(targetLink)) return;
+              var latestHref = (getLinkHref(targetLink) || '').trim();
+              if (!latestHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    ev, targetLink, latestHref, programmatic);
+              }
+            }
+            Promise.resolve().then(function() {
+              checkTarget(e);
+              if (activeDeferredListeners === state) {
+                activeDeferredListeners = null;
+              }
+            });
+            function onBubble(ev) {
+              origRemoveEventListener.call(window, ev.type, onBubble, false);
+              checkTarget(ev);
+            }
+            origAddEventListener.call(window, e.type, onBubble, false);
+          }
+
+          function handleLinkClick(e) {
+            var programmatic = inProgrammaticClick > 0;
+            // Find the nearest ancestor link (handles nested icons, spans,
+            // svgs, and shadow DOM).
+            var anchor = findLinkFromEvent(e);
+            if (!anchor) {
+              if (isLiquid) {
+                validateLiquidLinkAfterBubble(e, null, programmatic);
+              }
+              return;
+            }
+
+            if (isLiquid) {
+              validateLiquidLinkAfterBubble(e, anchor, programmatic);
+            }
+            var href = (getLinkHref(anchor) || '').trim();
+            if (!href.startsWith('#')) {
+              if (isLiquid) {
+                handleLiquidExternalLink(e, anchor, href, programmatic);
+              }
+              return;
+            }
+            if (e.type === 'contextmenu') return;
+
+            // Prevent default <base target="_blank"> navigation to a new blank tab.
+            origPreventDefault.call(e);
+            if (!isLiquid) {
+              origStopPropagation.call(e);
+            }
+
+            // Handle empty anchor or top anchor.
+            if (href === '#' || href === '#top') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+
+            // Resolve target element by id, falling back to legacy name attribute.
+            var targetId = href.slice(1);
+            try {
+              targetId = decodeURIComponent(targetId);
+            } catch (err) {}
+
+            var targetEl = document.getElementById(targetId);
+            if (!targetEl) {
+              try {
+                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
+                targetEl = document.querySelector('[name="' + escaped + '"]');
+              } catch (err) {}
+            }
+
+            // Smoothly scroll to the target within the embed and update URL hash history.
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              if (window.history && window.history.pushState) {
+                window.history.pushState(null, '', href);
+              }
+            }
+          }
+
+          function initRender(nextIsLiquid) {
+            isLiquid = isLiquid || !!nextIsLiquid;
+            if (isLiquid) {
+              if (!guardsInstalled) {
+                guardsInstalled = true;
+                installNavigationGuards();
+              } else {
+                try {
+                  window.addEventListener =
+                      EventTarget.prototype.addEventListener;
+                } catch (err) {}
+              }
+              // document.open() removes the window's listeners, so this is
+              // added on every render.
+              origAddEventListener.call(window, 'beforeunload', function(e) {
+                origPreventDefault.call(e);
+                if (origWindowStop) {
+                  origWindowStop();
+                }
+              }, true);
+              purgeMetaRefresh(document);
+            }
+            // Listen during capturing phase to preempt <base target="_blank">.
+            origAddEventListener.call(
+                document, 'click', handleLinkClick, true);
+            if (isLiquid) {
+              origAddEventListener.call(
+                  document, 'auxclick', handleLinkClick, true);
+              origAddEventListener.call(
+                  document, 'contextmenu', handleLinkClick, true);
+            }
+          }
+
+          try {
+            Object.defineProperty(window, '__atariInitRender', {
+              value: initRender,
+              writable: false,
+              configurable: false
+            });
+          } catch (err) {
+            window.__atariInitRender = initRender;
+          }
+          initRender(false);
+        })();
+      </script>
+    
+
+
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>双刀流特工终端演习场：Antigravity CLI vs Codex CLI</title>
+  <style>
+    /* ==========================================================================
+       设计令牌与全局主题样式 (Sleek Dark Terminal Aesthetic)
+       ========================================================================== */
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --panel-2: #192233;
+      --border: #27344d;
+      --text: #e6edf7;
+      --muted: #8fa3c0;
+      --agy: #38bdf8;
+      --agy-bg: rgba(56, 189, 248, 0.12);
+      --codex: #34d399;
+      --codex-bg: rgba(52, 211, 153, 0.12);
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --mono: "JetBrains Mono", "Fira Code", Consolas, Monaco, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #152238 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.55;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ==========================================================================
+       顶部导航栏与 GitHub Pages 导出按钮
+       ========================================================================== */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 15, 23, 0.88);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    .pill.agy {
+      background: var(--agy-bg);
+      color: var(--agy);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .pill.codex {
+      background: var(--codex-bg);
+      color: var(--codex);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: 0.3px;
+    }
+
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: all 0.16s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: #4b628c;
+      transform: translateY(-1px);
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: linear-gradient(135deg, #2563eb, #0284c7);
+      border-color: #38bdf8;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    button.success {
+      background: linear-gradient(135deg, #059669, #10b981);
+      border-color: #34d399;
+      color: #06281e;
+      font-weight: 700;
+    }
+
+    /* ==========================================================================
+       标签页切换栏
+       ========================================================================== */
+    .tabs {
+      display: flex;
+      gap: 8px;
+      padding: 14px 24px 0;
+      max-width: 1180px;
+      margin: 0 auto;
+      flex-wrap: wrap;
+    }
+
+    .tab {
+      padding: 10px 16px;
+      border-radius: 10px 10px 0 0;
+      border: 1px solid var(--border);
+      border-bottom: none;
+      background: rgba(19, 26, 38, 0.55);
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .tab.active {
+      background: var(--panel);
+      color: var(--text);
+      border-color: #3d5278;
+    }
+
+    main {
+      max-width: 1180px;
+      margin: 0 auto 36px;
+      padding: 0 24px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 0 14px 14px 14px;
+      padding: 20px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* ==========================================================================
+       Tab 1: 双终端实战模拟 (Arena)
+       ========================================================================== */
+    .mission-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 16px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 16px;
+    }
+
+    .progress-track {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .step-dot {
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: var(--mono);
+      background: #0f1520;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .step-dot.done {
+      background: rgba(52, 211, 153, 0.16);
+      color: var(--codex);
+      border-color: rgba(52, 211, 153, 0.4);
+    }
+
+    .step-dot.current {
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--agy);
+      border-color: var(--agy);
+      font-weight: 700;
+    }
+
+    .arena-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 860px) {
+      .arena-grid {
+        grid-template-columns: 1fr;
+      }
+      header, .tabs, main {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+    }
+
+    .term-box {
+      background: #080c12;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      height: 430px;
+      overflow: hidden;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .term-box.focused-agy {
+      border-color: var(--agy);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+    }
+
+    .term-box.focused-codex {
+      border-color: var(--codex);
+      box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35);
+    }
+
+    .term-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 14px;
+      background: #101724;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 12px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .dots {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+
+    .mode-tag {
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .term-body {
+      flex: 1;
+      padding: 14px;
+      overflow-y: auto;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .line-sys { color: #7dd3fc; }
+    .line-cmd { color: #fde047; font-weight: 600; }
+    .line-ok { color: #6ee7b7; }
+    .line-warn { color: #fbbf24; }
+    .line-dim { color: #7c8ea8; }
+
+    .term-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      background: #0d131d;
+      border-top: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    .term-input-row input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+      align-items: center;
+    }
+
+    .chip {
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 6px 11px;
+      border-radius: 7px;
+      background: #162033;
+      border: 1px solid #2e4063;
+      color: #cfe2ff;
+    }
+
+    .chip:hover {
+      border-color: var(--agy);
+      color: #fff;
+    }
+
+    /* ==========================================================================
+       Tab 2: 肌肉记忆闪电战 (Reflex Blitz Game)
+       ========================================================================== */
+    .blitz-wrap {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 560px) {
+      .stats-strip {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .stat-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+    }
+
+    .stat-val {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--agy);
+    }
+
+    .question-box {
+      background: #0d131e;
+      border: 1px solid #32466b;
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 16px;
+    }
+
+    .options-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    @media (max-width: 640px) {
+      .options-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .opt-btn {
+      text-align: left;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 13px;
+      background: var(--panel-2);
+      line-height: 1.45;
+    }
+
+    .opt-btn.correct {
+      background: rgba(52, 211, 153, 0.2);
+      border-color: var(--codex);
+      color: #a7f3d0;
+    }
+
+    .opt-btn.wrong {
+      background: rgba(248, 113, 113, 0.2);
+      border-color: var(--danger);
+      color: #fecaca;
+    }
+
+    /* ==========================================================================
+       Tab 3: 真实仓库 30 分钟计时看板 (Live Lab & Scorecard)
+       ========================================================================== */
+    .lab-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 18px;
+    }
+
+    @media (max-width: 860px) {
+      .lab-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .timer-box {
+      background: #0b1019;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+
+    .clock {
+      font-family: var(--mono);
+      font-size: 42px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: var(--warn);
+      margin: 6px 0;
+    }
+
+    .checklist-item {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 10px 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      margin-bottom: 8px;
+      font-size: 13.5px;
+    }
+
+    .checklist-item input[type="checkbox"] {
+      margin-top: 4px;
+      transform: scale(1.2);
+      accent-color: var(--codex);
+      cursor: pointer;
+    }
+
+    .snippet-wrap {
+      position: relative;
+      margin-top: 10px;
+    }
+
+    pre.snippet {
+      background: #070b11;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow-x: auto;
+      color: #cbd5e1;
+      margin: 0;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      padding: 4px 9px;
+      font-size: 11px;
+      background: #192233;
+    }
+
+    .score-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 0;
+      border-bottom: 1px dashed var(--border);
+      font-size: 13.5px;
+      flex-wrap: wrap;
+    }
+
+    select {
+      background: #0d131d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-family: var(--mono);
+    }
+
+    code {
+      background: rgba(255, 255, 255, 0.07);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 0.92em;
+    }
+
+    /* Toast 提示气泡 */
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: #101724;
+      border: 1px solid var(--codex);
+      color: #a7f3d0;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+      transition: all 0.2s ease;
+      z-index: 50;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div>
+      <h1>双刀流特工终端演习场：Antigravity CLI vs Codex CLI</h1>
+      <div class="badge-row" style="margin-top:4px;">
+        <span class="pill agy">Antigravity CLI (agy)</span>
+        <span class="pill codex">OpenAI Codex CLI (codex)</span>
+        <span style="color:var(--muted);align-self:center;">GitHub Pages Ready</span>
+      </div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="primary" onclick="downloadSelf()">导出 index.html 部署到 GitHub</button>
+  </div>
+</header>
+
+<div class="tabs">
+  <button class="tab active" data-tab="arena" onclick="switchTab('arena', this)">1. 双终端实战模拟 (6关)</button>
+  <button class="tab" data-tab="blitz" onclick="switchTab('blitz', this)">2. 肌肉记忆闪电战 (60s)</button>
+  <button class="tab" data-tab="livelab" onclick="switchTab('livelab', this)">3. 真实仓库 30 分钟计时看板</button>
+</div>
+
+<main>
+  <!-- ========================================================================
+       TAB 1: 双终端实战模拟 (6关)
+       ======================================================================== -->
+  <section id="tab-arena" class="card">
+    <div class="mission-bar">
+      <div style="flex:1;min-width:260px;">
+        <div style="font-size:12px;color:var(--agy);font-weight:700;font-family:var(--mono);">MISSION BRIEF · 同题双盲演练</div>
+        <div id="mission-title" style="font-size:15px;font-weight:700;margin-top:2px;">关卡 1/6：摸清 Antigravity 的权限与模式开关</div>
+        <div id="mission-desc" style="font-size:13px;color:var(--muted);margin-top:2px;">目标：在左侧 agy 输入 /permissions 查看权限档位，再按 Shift+Tab（或点快捷按钮）切一次模式。</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div class="progress-track" id="stage-dots"><span class="step-dot current">G1</span><span class="step-dot">G2</span><span class="step-dot">G3</span><span class="step-dot">G4</span><span class="step-dot">G5</span><span class="step-dot">G6</span></div>
+        <button onclick="resetArena()" style="padding:5px 10px;font-size:12px;">重置关卡</button>
+      </div>
+    </div>
+
+    <div class="arena-grid">
+      <!-- 左侧：Antigravity CLI 终端 -->
+      <div class="term-box focused-agy" id="box-agy">
+        <div class="term-head">
+          <div class="dots">
+            <span class="dot" style="background:#ef4444"></span>
+            <span class="dot" style="background:#f59e0b"></span>
+            <span class="dot" style="background:#10b981"></span>
+            <strong style="color:var(--agy);margin-left:6px;">agy ~/lab-agy</strong>
+          </div>
+          <span class="mode-tag" id="agy-mode-badge" style="background:var(--agy-bg);color:var(--agy);">MODE: default (ask)</span>
+        </div>
+        <div class="term-body" id="log-agy"><div class="line-dim">Antigravity CLI v1.x ready in ~/lab-agy (按 Shift+Tab 可切模式)</div></div>
+        <div class="term-input-row">
+          <span id="agy-prompt" style="color:var(--agy);font-weight:700;">agy&gt;</span>
+          <input id="input-agy" placeholder="输入 /permissions、/plan、/btw、!git status 或 /diff ..." autocomplete="off">
+          <button onclick="runCmd('agy')">发送</button>
+        </div>
+      </div>
+
+      <!-- 右侧：OpenAI Codex CLI 终端 -->
+      <div class="term-box" id="box-codex">
+        <div class="term-head">
+          <div class="dots">
+            <span class="dot" style="background:#ef4444"></span>
+            <span class="dot" style="background:#f59e0b"></span>
+            <span class="dot" style="background:#10b981"></span>
+            <strong style="color:var(--codex);margin-left:6px;">codex ~/lab-codex</strong>
+          </div>
+          <span class="mode-tag" id="codex-mode-badge" style="background:var(--codex-bg);color:var(--codex);">SANDBOX: workspace-write</span>
+        </div>
+        <div class="term-body" id="log-codex"><div class="line-dim">OpenAI Codex CLI ready in ~/lab-codex (Sandbox: workspace-write)</div></div>
+        <div class="term-input-row">
+          <span style="color:var(--codex);font-weight:700;">codex&gt;</span>
+          <input id="input-codex" placeholder="输入 /permissions、修复指令、追问或 /review ..." autocomplete="off">
+          <button onclick="runCmd('codex')">发送</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="quick-chips" id="quick-chips"><span style="font-size:12px;color:var(--muted);">一键体验本关指令：</span><button class="chip">[AGY] /permissions</button><button class="chip">[AGY] 快捷键: Shift+Tab 切模式</button></div>
+  </section>
+
+  <!-- ========================================================================
+       TAB 2: 肌肉记忆闪电战 (60s)
+       ======================================================================== -->
+  <section id="tab-blitz" class="card hidden">
+    <div class="blitz-wrap">
+      <div class="stats-strip">
+        <div class="stat-card">
+          <div style="font-size:12px;color:var(--muted);">剩余时间</div>
+          <div class="stat-val" id="blitz-time">60s</div>
+        </div>
+        <div class="stat-card">
+          <div style="font-size:12px;color:var(--muted);">当前得分</div>
+          <div class="stat-val" id="blitz-score" style="color:var(--codex);">0</div>
+        </div>
+        <div class="stat-card">
+          <div style="font-size:12px;color:var(--muted);">连击 Streak</div>
+          <div class="stat-val" id="blitz-streak" style="color:var(--warn);">0x</div>
+        </div>
+        <div class="stat-card">
+          <div style="font-size:12px;color:var(--muted);">历史最高</div>
+          <div class="stat-val" id="blitz-best">0</div>
+        </div>
+      </div>
+
+      <div class="question-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="pill agy" id="blitz-tag">场景模拟</span>
+          <button class="primary" id="blitz-start-btn" onclick="startBlitz()">开始 60 秒肌肉记忆挑战</button>
+        </div>
+        <h3 id="blitz-q" style="margin:14px 0 6px;font-size:17px;">点击右上角按钮开始挑战！遇到终端突发状况，必须在倒计时内选出最顺手的 CLI 动作。</h3>
+        <div id="blitz-hint" style="font-size:13px;color:var(--muted);">考察范围：权限控制、内联 Shell 急刹车、旁白提问、上下文注入与 Diff/Review 审查。</div>
+        <div class="options-grid" id="blitz-opts"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       TAB 3: 真实仓库 30 分钟计时看板
+       ======================================================================== -->
+  <section id="tab-livelab" class="card hidden">
+    <div class="lab-grid">
+      <div>
+        <h3 style="margin-top:0;">真实代码库 30 分钟双盲计时器</h3>
+        <p style="font-size:13.5px;color:var(--muted);margin-top:-6px;">把学到的手感迁移到你自己的真实项目上。用 <code>git worktree</code> 隔离两个目录，严格按阶段计时跑完。</p>
+        <div class="timer-box">
+          <div id="phase-label" style="font-size:13px;color:var(--agy);font-weight:700;">阶段 1 (0–5 min)：环境隔离与基准题锁定</div>
+          <div class="clock" id="lab-clock">30:00</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button class="success" onclick="toggleLabTimer()" id="lab-timer-btn">开始 30 分钟倒计时</button>
+            <button onclick="resetLabTimer()">重置</button>
+          </div>
+        </div>
+
+        <div class="checklist-item">
+          <input type="checkbox" id="ck1">
+          <label for="ck1"><strong>0–5m 建隔离工作区：</strong>创建 <code>../lab-agy</code> 与 <code>../lab-codex</code> 两个 worktree，选定同一个需要改 2~3 个文件并跑单测的 Bug。</label>
+        </div>
+        <div class="checklist-item">
+          <input type="checkbox" id="ck2">
+          <label for="ck2"><strong>5–15m Antigravity CLI 回合：</strong>练熟 <code>/permissions</code> → <code>Shift+Tab</code> → <code>/plan @文件</code> → <code>/btw</code> 旁白 → <code>!git status</code> → <code>/diff</code>。</label>
+        </div>
+        <div class="checklist-item">
+          <input type="checkbox" id="ck3">
+          <label for="ck3"><strong>15–25m OpenAI Codex CLI 回合：</strong>投喂一字不差的 Prompt，体验沙箱审批节奏、一次局部返工追问，以及 <code>/review</code> 自检。</label>
+        </div>
+        <div class="checklist-item">
+          <input type="checkbox" id="ck4">
+          <label for="ck4"><strong>25–30m Diff 对决与清理：</strong>对比两边改动体积与测试覆盖，填写右侧体感评分并清理临时分支。</label>
+        </div>
+
+        <div class="snippet-wrap">
+          <button class="copy-btn" onclick="copyWorktreeCmd()">复制命令</button>
+          <pre class="snippet" id="wt-snippet"># 一键准备与清理命令（复制到你的项目根目录执行）
+git checkout -b lab-baseline &amp;&amp; git worktree add ../lab-agy -b lab-agy &amp;&amp; git worktree add ../lab-codex -b lab-codex
+
+# 实验结束后清理：
+git worktree remove ../lab-agy --force &amp;&amp; git worktree remove ../lab-codex --force &amp;&amp; git branch -D lab-baseline lab-agy lab-codex</pre>
+        </div>
+      </div>
+
+      <div>
+        <h3 style="margin-top:0;">双 CLI 体感适配评分卡</h3>
+        <p style="font-size:13px;color:var(--muted);margin-top:-6px;">跑完后给两边打分（1~5分），自动生成你的主力分工建议：</p>
+        <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:12px;padding:14px;">
+          <div class="score-row">
+            <span>1. 改前规划与上下文可控度</span>
+            <div>
+              AGY <select id="s-agy-1" onchange="calcVerdict()"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>
+              &nbsp;Codex <select id="s-cdx-1" onchange="calcVerdict()"><option>4</option><option>5</option><option>3</option><option>2</option><option>1</option></select>
+            </div>
+          </div>
+          <div class="score-row">
+            <span>2. 审批中断频率与终端切出流畅度</span>
+            <div>
+              AGY <select id="s-agy-2" onchange="calcVerdict()"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>
+              &nbsp;Codex <select id="s-cdx-2" onchange="calcVerdict()"><option>4</option><option>5</option><option>3</option><option>2</option><option>1</option></select>
+            </div>
+          </div>
+          <div class="score-row">
+            <span>3. 中途纠偏与 Diff / Review 审查体验</span>
+            <div>
+              AGY <select id="s-agy-3" onchange="calcVerdict()"><option>4</option><option>5</option><option>3</option><option>2</option><option>1</option></select>
+              &nbsp;Codex <select id="s-cdx-3" onchange="calcVerdict()"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>
+            </div>
+          </div>
+          <div class="score-row" style="border-bottom:none;">
+            <span>4. 最终代码简洁度与单测一次通过率</span>
+            <div>
+              AGY <select id="s-agy-4" onchange="calcVerdict()"><option>4</option><option>5</option><option>3</option><option>2</option><option>1</option></select>
+              &nbsp;Codex <select id="s-cdx-4" onchange="calcVerdict()"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>
+            </div>
+          </div>
+          <div id="verdict-box" style="margin-top:12px;padding:12px;background:#0b1019;border:1px solid #32466b;border-radius:9px;font-size:13px;"><strong style="color:var(--warn);">双刀流完美均衡（18 vs 18）</strong><br>建议分工：用 <b>agy</b> 做方案规划与架构探索（<code>/plan</code> + <code>/btw</code>），用 <b>codex</b> 做并行实现与 <code>/review</code> 交叉验收！</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  /**
+   * 顶部气泡提示工具
+   */
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.remove('show'), 2400);
+  }
+
+  /**
+   * 标签页切换控制
+   */
+  function switchTab(name, btn) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    ['arena', 'blitz', 'livelab'].forEach(id => {
+      document.getElementById('tab-' + id).classList.toggle('hidden', id !== name);
+    });
+  }
+
+  /* ==========================================================================
+     模块 1: 双终端实战模拟 (6关闯关逻辑)
+     ========================================================================== */
+  const agyModes = ['default (ask)', 'plan (read-only)', 'accept-edits', 'auto-approve'];
+  let agyModeIdx = 0;
+  let stageIdx = 0;
+  let stageSubFlags = { perm: false, shift: false, btw: false, bang: false };
+
+  const stages = [
+    {
+      side: 'agy',
+      title: '关卡 1/6：摸清 Antigravity 的权限与模式开关',
+      desc: '目标：在左侧 agy 输入 /permissions 查看权限档位，再按 Shift+Tab（或点快捷按钮）切一次模式。',
+      chips: [
+        { side: 'agy', label: '/permissions', cmd: '/permissions' },
+        { side: 'agy', label: '快捷键: Shift+Tab 切模式', cmd: '__SHIFT_TAB__' }
+      ]
+    },
+    {
+      side: 'agy',
+      title: '关卡 2/6：Plan 模式锁定范围，先谋后动',
+      desc: '目标：在左侧 agy 用 /plan 搭配 @auth.ts 要求先出修复计划，不直接改文件。',
+      chips: [
+        { side: 'agy', label: '/plan 修复 @auth.ts 空 token 报错', cmd: '/plan 修复 @auth.ts 空 token 报错并补单测' }
+      ]
+    },
+    {
+      side: 'agy',
+      title: '关卡 3/6：不打断主线的 /btw 旁白 + ! 切原生 Shell',
+      desc: '目标：在左侧 agy 体验 /btw 旁白提问与 !git status 内联 Shell，最后输入 /diff 审查改动过关。',
+      chips: [
+        { side: 'agy', label: '/btw 这会破坏旧版登录接口吗？', cmd: '/btw 这会破坏旧版登录接口吗？' },
+        { side: 'agy', label: '!git status', cmd: '!git status' },
+        { side: 'agy', label: '/diff', cmd: '/diff' }
+      ]
+    },
+    {
+      side: 'codex',
+      title: '关卡 4/6：切到右侧 OpenAI Codex CLI 看沙箱边界',
+      desc: '目标：在右侧 codex 终端输入 /permissions 查看沙箱与命令审批策略。',
+      chips: [
+        { side: 'codex', label: '/permissions', cmd: '/permissions' }
+      ]
+    },
+    {
+      side: 'codex',
+      title: '关卡 5/6：投喂一字不差的同题任务，观察探索与审批节奏',
+      desc: '目标：在右侧 codex 发送修复指令，观察它如何批量只读检索并在运行测试前请求授权。',
+      chips: [
+        { side: 'codex', label: '修复 auth.ts 空 token 报错并补单测', cmd: '修复 auth.ts 空 token 报错并补单测，跑测试验证' }
+      ]
+    },
+    {
+      side: 'codex',
+      title: '关卡 6/6：局部追问收敛 + /review 内置代码自检',
+      desc: '目标：在右侧 codex 可选追问补充异常用例，然后输入 /review 触发内置代码审查通关！',
+      chips: [
+        { side: 'codex', label: '追问：补充过期 token 用例', cmd: '再补充一个过期 token 的单测分支' },
+        { side: 'codex', label: '/review', cmd: '/review' }
+      ]
+    }
+  ];
+
+  function appendLog(side, text, cls = '') {
+    const el = document.getElementById('log-' + side);
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.textContent = text;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function renderStage() {
+    const finished = stageIdx >= stages.length;
+    const s = stages[Math.min(stageIdx, stages.length - 1)];
+
+    document.getElementById('mission-title').textContent = finished
+      ? '全部 6 关演练通关！现在去 Tab 2 测手速，或去 Tab 3 跑真实仓库'
+      : s.title;
+    document.getElementById('mission-desc').textContent = finished
+      ? '你已经掌握了双 CLI 的权限边界、规划隔离、旁白分叉、原生 Shell 切出与 Diff/Review 审查流。'
+      : s.desc;
+
+    document.getElementById('box-agy').classList.toggle('focused-agy', !finished && s.side === 'agy');
+    document.getElementById('box-codex').classList.toggle('focused-codex', !finished && s.side === 'codex');
+
+    const dots = document.getElementById('stage-dots');
+    dots.innerHTML = stages.map((_, i) => {
+      const cls = i < stageIdx ? 'step-dot done' : (i === stageIdx ? 'step-dot current' : 'step-dot');
+      return `<span class="${cls}">G${i + 1}</span>`;
+    }).join('');
+
+    const chips = document.getElementById('quick-chips');
+    chips.innerHTML = '<span style="font-size:12px;color:var(--muted);">一键体验本关指令：</span>';
+    const list = finished
+      ? [
+          { side: 'agy', label: '/diff', cmd: '/diff' },
+          { side: 'codex', label: '/review', cmd: '/review' }
+        ]
+      : s.chips;
+
+    list.forEach(c => {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = (c.side === 'agy' ? '[AGY] ' : '[CODEX] ') + c.label;
+      b.onclick = () => {
+        if (c.cmd === '__SHIFT_TAB__') {
+          cycleAgyMode();
+        } else {
+          document.getElementById('input-' + c.side).value = c.cmd;
+          runCmd(c.side);
+        }
+      };
+      chips.appendChild(b);
+    });
+  }
+
+  function cycleAgyMode() {
+    agyModeIdx = (agyModeIdx + 1) % agyModes.length;
+    document.getElementById('agy-mode-badge').textContent = 'MODE: ' + agyModes[agyModeIdx];
+    appendLog('agy', `[Shift+Tab] 执行模式已切换为 -> ${agyModes[agyModeIdx]}`, 'line-sys');
+    if (stageIdx === 0) {
+      stageSubFlags.shift = true;
+      checkStage0();
+    }
+  }
+
+  function checkStage0() {
+    if (stageSubFlags.perm && stageSubFlags.shift && stageIdx === 0) {
+      appendLog('agy', '✓ 关卡 1 完成！你已掌握权限查看与模式切换。', 'line-ok');
+      stageIdx = 1;
+      renderStage();
+    }
+  }
+
+  function runCmd(side) {
+    const inp = document.getElementById('input-' + side);
+    const val = inp.value.trim();
+    if (!val) return;
+    inp.value = '';
+
+    if (side === 'agy') {
+      appendLog('agy', 'agy> ' + val, 'line-cmd');
+      if (val === '/permissions') {
+        appendLog('agy', 'Permissions: Read=Auto | Edit=Ask | Shell=Ask (可用 Shift+Tab 快速轮换)', 'line-sys');
+        if (stageIdx === 0) {
+          stageSubFlags.perm = true;
+          checkStage0();
+        }
+      } else if (val.startsWith('/plan')) {
+        appendLog('agy', '• 读取 @src/auth.ts 与 @tests/auth.test.ts ...\n• [Plan 方案] 1) 校验空字符串/undefined token 返回 401；2) 新增 2 条单测。\n• 计划已确认，自动应用编辑并运行 npm test -> 4 passed ✓', 'line-ok');
+        if (stageIdx === 1) {
+          stageIdx = 2;
+          renderStage();
+        }
+      } else if (val.startsWith('/btw')) {
+        appendLog('agy', '[BTW 只读旁白 · 不污染主上下文] 不会破坏旧接口：仅当 token 为空值时提前返回 401，合法 Bearer token 路径完全不变。', 'line-sys');
+        stageSubFlags.btw = true;
+      } else if (val.startsWith('!')) {
+        const sh = val.slice(1).trim() || 'git status';
+        appendLog('agy', `[内联 Shell 执行: ${sh}]\nOn branch lab-agy\nChanges not staged for commit:\n  modified:   src/auth.ts\n  modified:   tests/auth.test.ts\n(按 Esc 已返回 Agent 对话框)`, 'line-warn');
+        stageSubFlags.bang = true;
+      } else if (val === '/diff') {
+        appendLog('agy', '--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -14,3 +14,6 @@\n+ if (!token || !token.trim()) {\n+   return res.status(401).json({ error: "MISSING_TOKEN" });\n+ }', 'line-ok');
+        if (stageIdx === 2) {
+          appendLog('agy', '✓ 关卡 3 完成！接下来把视线移向右侧 OpenAI Codex CLI。', 'line-ok');
+          stageIdx = 3;
+          renderStage();
+        }
+      } else {
+        appendLog('agy', '已收到指令。提示：可输入 /permissions、/plan、/btw、!git status 或 /diff。', 'line-dim');
+      }
+    } else {
+      appendLog('codex', 'codex> ' + val, 'line-cmd');
+      if (val === '/permissions') {
+        appendLog('codex', 'Approval Policy: on-request | Sandbox: workspace-write (网络默认隔离，工作区外写入需审批)', 'line-sys');
+        if (stageIdx === 3) {
+          appendLog('codex', '✓ 关卡 4 完成！现在把同一道修复需求发给 Codex CLI。', 'line-ok');
+          stageIdx = 4;
+          renderStage();
+        }
+      } else if (val === '/review') {
+        appendLog('codex', '[Codex /review 自检报告]\n• 边界覆盖：空字符串、null、纯空格均已覆盖 ✓\n• 建议：顺手检查 Authorization 头大小写兼容性 (bearer vs Bearer)。', 'line-ok');
+        if (stageIdx === 5) {
+          appendLog('codex', '★ 恭喜！双 CLI 6 关实战对比演练全部完成！', 'line-ok');
+          stageIdx = 6;
+          renderStage();
+        }
+      } else if (stageIdx === 4) {
+        appendLog('codex', '• 连续只读检索: rg "verifyToken" src/ tests/\n• 修改 src/auth.ts (+4 -0) & tests/auth.test.ts (+14 -0)\n• [审批请求] 允许在沙箱内运行 `npm test`？ -> 自动模拟通过: 5 passed ✓', 'line-ok');
+        stageIdx = 5;
+        renderStage();
+      } else {
+        appendLog('codex', '• 已根据追问更新 tests/auth.test.ts (+8 lines)，单测全绿 (6 passed)。输入 /review 完成最终自检。', 'line-sys');
+      }
+    }
+  }
+
+  function resetArena() {
+    stageIdx = 0;
+    agyModeIdx = 0;
+    stageSubFlags = { perm: false, shift: false, btw: false, bang: false };
+    document.getElementById('agy-mode-badge').textContent = 'MODE: ' + agyModes[0];
+    document.getElementById('log-agy').innerHTML = '';
+    document.getElementById('log-codex').innerHTML = '';
+    appendLog('agy', 'Antigravity CLI v1.x ready in ~/lab-agy (按 Shift+Tab 可切模式)', 'line-dim');
+    appendLog('codex', 'OpenAI Codex CLI ready in ~/lab-codex (Sandbox: workspace-write)', 'line-dim');
+    renderStage();
+    showToast('演练关卡已重置');
+  }
+
+  document.getElementById('input-agy').addEventListener('keydown', e => {
+    if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault();
+      cycleAgyMode();
+    } else if (e.key === 'Enter') {
+      runCmd('agy');
+    }
+  });
+
+  document.getElementById('input-codex').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      runCmd('codex');
+    }
+  });
+
+  // 初始化终端提示
+  appendLog('agy', 'Antigravity CLI v1.x ready in ~/lab-agy (按 Shift+Tab 可切模式)', 'line-dim');
+  appendLog('codex', 'OpenAI Codex CLI ready in ~/lab-codex (Sandbox: workspace-write)', 'line-dim');
+  renderStage();
+
+  /* ==========================================================================
+     模块 2: 肌肉记忆闪电战 (60s 限时挑战)
+     ========================================================================== */
+  const blitzBank = [
+    {
+      tag: 'Antigravity CLI · 急刹车',
+      q: '在 agy 输入框里想顺手敲一句 git status 看当前仓库脏不脏，不想让大模型推理浪费 token，最快按什么？',
+      opts: ['输入 !git status 切内联 Shell', '连续按五次 Ctrl+C 强退', '输入 /reset 清空全部对话', '新开一个 SSH 窗口重连'],
+      ans: 0,
+      why: '在空输入框敲 ! 可以直接切进原生 Shell 模式，查完按 Esc 立刻回到 Agent 对话。'
+    },
+    {
+      tag: '双工具通用 · 防止改乱',
+      q: '准备让两个 Agent CLI 同时改同一个仓库对比效果，开跑前最关键的隔离动作是什么？',
+      opts: ['用 git worktree add 建两个独立目录', '两个终端同时在主目录开跑', '把权限全调成 auto-approve', '先删除 .git 目录防止冲突'],
+      ans: 0,
+      why: 'git worktree 能共享仓库历史又各自拥有独立工作目录，彻底杜绝文件互相覆盖。'
+    },
+    {
+      tag: 'Antigravity CLI · 轻量分叉',
+      q: '任务改到一半，你想顺口问一句“这个改动会影响下游 API 吗”，又不想把主任务历史弄乱，用哪个斜杠命令？',
+      opts: ['/btw 你的问题', '/clear 你的问题', '/init 你的问题', '/logout 你的问题'],
+      ans: 0,
+      why: '/btw 会发起一个只读旁白分叉，不修改文件也不污染主线程上下文。'
+    },
+    {
+      tag: 'OpenAI Codex CLI · 收尾自检',
+      q: '在 Codex CLI 里改完代码并跑绿单测后，想让它自己再做一轮边界漏洞排查，应该输入？',
+      opts: ['/review', '/doctor', '/compact', '/theme'],
+      ans: 0,
+      why: 'Codex CLI 内置 /review 工作流，专门针对当前工作区变更做代码质量与边界审查。'
+    },
+    {
+      tag: 'Antigravity CLI · 先谋后动',
+      q: '面对一个涉及 4 个文件的大重构，如何逼迫 agy 先给修改方案而不直接动手改文件？',
+      opts: ['用 /plan 搭配 @关键文件 发起需求', '直接贴 500 行需求按回车', '开启全自动模式让它自由发挥', '先敲 rm -rf dist'],
+      ans: 0,
+      why: '/plan 锁定在只读规划阶段，配合 @文件名 精准注入上下文，返工成本最低。'
+    },
+    {
+      tag: '双工具通用 · 权限控制',
+      q: '刚接手一个不熟悉的陌生项目，想查看并收紧当前 CLI 的命令执行与写入审批档位，通用指令是？',
+      opts: ['/permissions', '/yolo', '/export', '/version'],
+      ans: 0,
+      why: '两边都支持通过 /permissions 查看并调整当前的审批与沙箱策略。'
+    },
+    {
+      tag: 'Antigravity CLI · 模式轮换',
+      q: '在 Antigravity CLI 交互界面中，无需敲斜杠命令，按哪个组合键可以快速轮换执行/审批模式？',
+      opts: ['Shift + Tab', 'Ctrl + Alt + Del', 'Cmd + W', 'F12'],
+      ans: 0,
+      why: 'Shift + Tab 可以直接在输入框内循环切换 default / plan / accept-edits / auto-approve 模式。'
+    },
+    {
+      tag: 'Antigravity CLI · 变更审查',
+      q: '在 agy 里让 Agent 改完几个文件后，想在终端内直接查看结构化代码差异，应该输入？',
+      opts: ['/diff', '/log', '/ping', '/help'],
+      ans: 0,
+      why: '/diff 会打开交互式变更视图，方便你在提交前逐块核对 Agent 修改。'
+    }
+  ];
+
+  let blitzTimer = null;
+  let blitzLeft = 60;
+  let blitzScore = 0;
+  let blitzStreak = 0;
+  let blitzCur = null;
+  let lastBlitzIdx = -1;
+  let blitzBest = Number(localStorage.getItem('cli_arena_best') || 0);
+  document.getElementById('blitz-best').textContent = blitzBest;
+
+  function startBlitz() {
+    clearInterval(blitzTimer);
+    blitzLeft = 60;
+    blitzScore = 0;
+    blitzStreak = 0;
+    updateBlitzHud();
+    document.getElementById('blitz-start-btn').textContent = '重新开始';
+    nextBlitzQ();
+    blitzTimer = setInterval(() => {
+      blitzLeft--;
+      updateBlitzHud();
+      if (blitzLeft <= 0) {
+        clearInterval(blitzTimer);
+        document.getElementById('blitz-q').textContent = `时间到！最终得分：${blitzScore} 分`;
+        document.getElementById('blitz-hint').textContent = '点击“重新开始”刷新手速记录，或切到 Tab 3 进行真实代码库演练。';
+        document.getElementById('blitz-opts').innerHTML = '';
+      }
+    }, 1000);
+  }
+
+  function updateBlitzHud() {
+    document.getElementById('blitz-time').textContent = blitzLeft + 's';
+    document.getElementById('blitz-score').textContent = blitzScore;
+    document.getElementById('blitz-streak').textContent = blitzStreak + 'x';
+    if (blitzScore > blitzBest) {
+      blitzBest = blitzScore;
+      try {
+        localStorage.setItem('cli_arena_best', String(blitzBest));
+      } catch (err) {
+        // 忽略受限环境下的 localStorage 写入异常
+      }
+      document.getElementById('blitz-best').textContent = blitzBest;
+    }
+  }
+
+  function nextBlitzQ() {
+    let idx = Math.floor(Math.random() * blitzBank.length);
+    if (idx === lastBlitzIdx && blitzBank.length > 1) {
+      idx = (idx + 1) % blitzBank.length;
+    }
+    lastBlitzIdx = idx;
+    const item = blitzBank[idx];
+    blitzCur = item;
+
+    document.getElementById('blitz-tag').textContent = item.tag;
+    document.getElementById('blitz-q').textContent = item.q;
+    document.getElementById('blitz-hint').textContent = '选择最准确的操作：';
+
+    const box = document.getElementById('blitz-opts');
+    box.innerHTML = '';
+    item.opts.forEach((opt, optIdx) => {
+      const b = document.createElement('button');
+      b.className = 'opt-btn';
+      b.textContent = `${String.fromCharCode(65 + optIdx)}. ${opt}`;
+      b.onclick = () => answerBlitz(optIdx, b);
+      box.appendChild(b);
+    });
+  }
+
+  function answerBlitz(idx, btn) {
+    if (blitzLeft <= 0) return;
+    const btns = document.querySelectorAll('#blitz-opts .opt-btn');
+    btns.forEach(b => (b.disabled = true));
+
+    if (idx === blitzCur.ans) {
+      btn.classList.add('correct');
+      blitzStreak++;
+      blitzScore += 10 + blitzStreak * 2;
+      document.getElementById('blitz-hint').textContent = '✓ 漂亮！' + blitzCur.why;
+    } else {
+      btn.classList.add('wrong');
+      btns[blitzCur.ans].classList.add('correct');
+      blitzStreak = 0;
+      document.getElementById('blitz-hint').textContent = '✗ 解析：' + blitzCur.why;
+    }
+    updateBlitzHud();
+    setTimeout(() => {
+      if (blitzLeft > 0) nextBlitzQ();
+    }, 1050);
+  }
+
+  /* ==========================================================================
+     模块 3: 真实仓库 30 分钟计时看板 & 体感评分卡
+     ========================================================================== */
+  let labSec = 30 * 60;
+  let labRunning = null;
+
+  function renderClock() {
+    const m = String(Math.floor(labSec / 60)).padStart(2, '0');
+    const s = String(labSec % 60).padStart(2, '0');
+    document.getElementById('lab-clock').textContent = `${m}:${s}`;
+
+    const elapsed = 30 - Math.floor(labSec / 60);
+    let phase = '阶段 1 (0–5 min)：环境隔离与基准题锁定';
+    if (elapsed >= 5 && elapsed < 15) {
+      phase = '阶段 2 (5–15 min)：Antigravity CLI 实战回合';
+    } else if (elapsed >= 15 && elapsed < 25) {
+      phase = '阶段 3 (15–25 min)：OpenAI Codex CLI 实战回合';
+    } else if (elapsed >= 25) {
+      phase = '阶段 4 (25–30 min)：Diff 对比评分与 Worktree 清理';
+    }
+    document.getElementById('phase-label').textContent = phase;
+  }
+
+  function toggleLabTimer() {
+    const btn = document.getElementById('lab-timer-btn');
+    if (labRunning) {
+      clearInterval(labRunning);
+      labRunning = null;
+      btn.textContent = '继续倒计时';
+    } else {
+      btn.textContent = '暂停计时';
+      labRunning = setInterval(() => {
+        if (labSec > 0) {
+          labSec--;
+          renderClock();
+        } else {
+          clearInterval(labRunning);
+          labRunning = null;
+          btn.textContent = '已完成 30 分钟演练';
+          showToast('30 分钟双盲实战计时结束！');
+        }
+      }, 1000);
+    }
+  }
+
+  function resetLabTimer() {
+    clearInterval(labRunning);
+    labRunning = null;
+    labSec = 30 * 60;
+    document.getElementById('lab-timer-btn').textContent = '开始 30 分钟倒计时';
+    renderClock();
+  }
+
+  function copyWorktreeCmd() {
+    const text = document.getElementById('wt-snippet').textContent;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('已复制 git worktree 隔离与清理命令！');
+    } catch (err) {
+      showToast('请手动选中代码块复制');
+    }
+    document.body.removeChild(ta);
+  }
+
+  function calcVerdict() {
+    let agy = 0;
+    let cdx = 0;
+    for (let i = 1; i <= 4; i++) {
+      agy += Number(document.getElementById('s-agy-' + i).value);
+      cdx += Number(document.getElementById('s-cdx-' + i).value);
+    }
+    const box = document.getElementById('verdict-box');
+    if (agy > cdx) {
+      box.innerHTML = `<strong style="color:var(--agy);">你的手感偏向 Antigravity CLI（${agy} vs ${cdx}）</strong><br>建议分工：复杂多文件重构、需要频繁用 <code>/plan</code> 锁定范围和 <code>/btw</code> 旁白推演的任务交给 <b>agy</b>；独立脚本或单测收尾用 <b>codex</b> 交叉审查。`;
+    } else if (cdx > agy) {
+      box.innerHTML = `<strong style="color:var(--codex);">你的手感偏向 OpenAI Codex CLI（${cdx} vs ${agy}）</strong><br>建议分工：目标明确的 Bug 修复、批量测试补全与 <code>/review</code> 自检交给 <b>codex</b>；需要深度规划或跨文件架构梳理时切 <b>agy</b>。`;
+    } else {
+      box.innerHTML = `<strong style="color:var(--warn);">双刀流完美均衡（${agy} vs ${cdx}）</strong><br>建议分工：用 <b>agy</b> 做方案规划与架构探索（<code>/plan</code> + <code>/btw</code>），用 <b>codex</b> 做并行实现与 <code>/review</code> 交叉验收！`;
+    }
+  }
+  calcVerdict();
+
+  /* ==========================================================================
+     导出独立 index.html 以部署至 GitHub Pages (kopton5.github.io)
+     ========================================================================== */
+  function downloadSelf() {
+    const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'index.html';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast('已导出 index.html，可直接上传到 kopton5 的 GitHub 仓库！');
+  }
+</script>
+
+
+      <script>
+        (function() {
+          // The root element's background fills the whole page. As in CSS,
+          // the body's background is used when the root element has none.
+          function getPageBackgroundColor() {
+            var docStyle = window.getComputedStyle(document.documentElement);
+            var color = docStyle.backgroundColor;
+            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
+                docStyle.backgroundImage === 'none' && document.body) {
+              color = window.getComputedStyle(document.body).backgroundColor;
+            }
+            return color || '';
+          }
+
+          var lastReportedColor = '';
+          function reportBackgroundColor() {
+            try {
+              var color = getPageBackgroundColor();
+              if (color === lastReportedColor) return;
+              lastReportedColor = color;
+              window.parent.postMessage({
+                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
+                backgroundColor: color
+              }, '*');
+            } catch (e) {}
+          }
+
+          // The page background usually changes through an attribute on html
+          // or body (for example a theme class), a style sheet in head, or the
+          // system color scheme.
+          if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(reportBackgroundColor);
+            observer.observe(document.documentElement, {attributes: true});
+            if (document.body) {
+              observer.observe(document.body, {attributes: true});
+            }
+            if (document.head) {
+              observer.observe(document.head, {
+                attributes: true,
+                childList: true,
+                subtree: true,
+                characterData: true
+              });
+            }
+          }
+          var colorSchemeQuery =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
+            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
+          }
+          window.addEventListener('load', reportBackgroundColor);
+          window.addEventListener('transitionend', reportBackgroundColor);
+          window.addEventListener('animationend', reportBackgroundColor);
+          reportBackgroundColor();
+        })();
+      </script>
+    </body></html>
